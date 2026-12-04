@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Survivors Co-op</title>
+<style>
+html,body{margin:0;height:100%;background:#14111c;overflow:hidden;font-family:system-ui,sans-serif;color:#eee;touch-action:none}
+canvas{display:block}
+#menu,#lvl{position:fixed;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:#000a}
+#lvl{display:none}
+input,button{font-size:18px;padding:12px 18px;border-radius:10px;border:0}
+button{background:#7c5cff;color:#fff;min-width:220px}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="menu"><h1>Survivors Co-op</h1><input id="nm" placeholder="Name" maxlength="12"><button id="go">Play</button><small>WASD / arrows / touch-drag to move. Weapons fire automatically.</small></div>
+<div id="lvl"><h2>Level up!</h2><div id="ob"></div></div>
+<script>
+const cv = document.getElementById('c'), x = cv.getContext('2d');
+const resize = () => { cv.width = innerWidth; cv.height = innerHeight; }; resize(); onresize = resize;
+let ws, me = 0, S = null, cam = { x: 0, y: 0 }, key = {}, touch = null, last = '';
+const hue = id => (id * 67) % 360;
+
+document.getElementById('go').onclick = () => {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onopen = () => ws.send(JSON.stringify({ t: 'join', name: document.getElementById('nm').value || 'Hero' }));
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.t === 'welcome') { me = m.id; document.getElementById('menu').style.display = 'none'; }
+    else if (m.t === 's') S = m;
+    else if (m.t === 'opts') showOpts(m.o);
+  };
+  ws.onclose = () => { document.getElementById('menu').style.display = 'flex'; };
+};
+function showOpts(o) {
+  const b = document.getElementById('ob'); b.innerHTML = '';
+  o.forEach((n, i) => { const el = document.createElement('button'); el.textContent = (i + 1) + '. ' + n; el.style.display = 'block'; el.style.margin = '8px';
+    el.onclick = () => pick(i); b.appendChild(el); });
+  document.getElementById('lvl').style.display = 'flex';
+}
+function pick(i) { ws.send(JSON.stringify({ t: 'pick', i })); document.getElementById('lvl').style.display = 'none'; }
+onkeydown = e => { key[e.key.toLowerCase()] = 1; if (document.getElementById('lvl').style.display === 'flex' && '123'.includes(e.key)) pick(+e.key - 1); };
+onkeyup = e => key[e.key.toLowerCase()] = 0;
+cv.ontouchstart = e => { touch = { x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, dy: 0 }; };
+cv.ontouchmove = e => { if (!touch) return; touch.dx = (e.touches[0].clientX - touch.x) / 50; touch.dy = (e.touches[0].clientY - touch.y) / 50; };
+cv.ontouchend = () => touch = null;
+
+setInterval(() => {
+  if (!ws || ws.readyState !== 1) return;
+  let ix = (key.d || key.arrowright ? 1 : 0) - (key.a || key.arrowleft ? 1 : 0);
+  let iy = (key.s || key.arrowdown ? 1 : 0) - (key.w || key.arrowup ? 1 : 0);
+  if (touch) { ix = Math.max(-1, Math.min(1, touch.dx)); iy = Math.max(-1, Math.min(1, touch.dy)); }
+  const s = ix + ',' + iy; if (s === last) return; last = s;
+  ws.send(JSON.stringify({ t: 'in', x: ix, y: iy }));
+}, 33);
+
+const IMG={};
+['hero','bat','zombie','brute','gem_blue','gem_pink','bolt','blade','ground'].forEach(n=>{const i=new Image();i.src='sprites/'+n+'.png';IMG[n]=i;});
+const ok=i=>i&&i.complete&&i.naturalWidth;
+function spr(img,fx,fy,fw,fh,X,Y,sc,flip){
+  if(!ok(img))return; x.imageSmoothingEnabled=false; x.save(); x.translate(Math.round(X),Math.round(Y));
+  if(flip)x.scale(-1,1); x.drawImage(img,fx*fw,fy*fh,fw,fh,-fw*sc/2,-fh*sc/2,fw*sc,fh*sc); x.restore();
+}
+let pat=null; const prevX={}, face={};
+const EN=['zombie','bat','brute'], ES=[3,3,4];
+function draw(){
+  requestAnimationFrame(draw);
+  x.fillStyle='#1b1727'; x.fillRect(0,0,cv.width,cv.height);
+  if(!S)return;
+  const mp=S.pl.find(p=>p[0]===me)||S.pl[0];
+  if(mp){cam.x+=(mp[1]-cam.x)*0.2; cam.y+=(mp[2]-cam.y)*0.2;}
+  const ox=cv.width/2-cam.x, oy=cv.height/2-cam.y, fr=Math.floor(performance.now()/170)%2;
+  if(!pat&&ok(IMG.ground)){const o=document.createElement('canvas');o.width=o.height=96;const c=o.getContext('2d');c.imageSmoothingEnabled=false;c.drawImage(IMG.ground,0,0,96,96);pat=x.createPattern(o,'repeat');}
+  if(pat){x.save();x.translate(((ox%96)+96)%96,((oy%96)+96)%96);x.fillStyle=pat;x.fillRect(-96,-96,cv.width+192,cv.height+192);x.restore();}
+  for(const g of S.gm)spr(g[2]>1?IMG.gem_pink:IMG.gem_blue,0,0,8,8,g[0]+ox,g[1]+oy,2,0);
+  for(const e of S.en){const k=e[3];spr(IMG[EN[k]],fr,0,16,16,e[0]+ox,e[1]+oy,ES[k],e[0]>cam.x);}
+  for(const q of S.pr)spr(IMG.bolt,0,0,8,8,q[0]+ox,q[1]+oy,2,0);
+  for(const p of S.pl){
+    const [id,px,py,hp,mh,lv,xp,need,name,orb,aura,dead]=p, X=px+ox, Y=py+oy;
+    if(prevX[id]!==undefined&&px!==prevX[id])face[id]=px<prevX[id]; const moving=prevX[id]!==undefined&&px!==prevX[id]; prevX[id]=px;
+    if(dead)x.globalAlpha=.35;
+    if(aura&&!dead){x.fillStyle='#4dff8820';x.strokeStyle='#4dff8888';x.lineWidth=2;x.beginPath();x.arc(X,Y,60+14*aura,0,7);x.fill();x.stroke();}
+    for(let i=0;i<orb&&!dead;i++){const a=S.time*3+i*6.283/(orb+1);
+      x.save();x.translate(X+Math.cos(a)*75,Y+Math.sin(a)*75);x.rotate(a+Math.PI);x.imageSmoothingEnabled=false;
+      if(ok(IMG.blade))x.drawImage(IMG.blade,-16,-16,32,32);x.restore();}
+    spr(IMG.hero,moving?fr:0,id%6,16,16,X,Y,3,face[id]);
+    if(id===me){x.strokeStyle='#fff8';x.lineWidth=2;x.beginPath();x.ellipse(X,Y+22,14,5,0,0,7);x.stroke();}
+    x.fillStyle='#000a';x.fillRect(X-20,Y+28,40,5);x.fillStyle='#e44';x.fillRect(X-20,Y+28,40*Math.max(0,hp)/mh,5);
+    x.fillStyle='#fff';x.font='12px system-ui';x.textAlign='center';x.fillText(name+' L'+lv,X,Y-30);
+    x.globalAlpha=1;
+  }
+  if(mp){x.fillStyle='#0008';x.fillRect(0,0,cv.width,14);x.fillStyle='#4de1ff';x.fillRect(0,0,cv.width*mp[6]/mp[7],14);
+    x.fillStyle='#fff';x.font='14px system-ui';x.textAlign='center';
+    const t=Math.floor(S.time);x.fillText(`${Math.floor(t/60)}:${String(t%60).padStart(2,'0')}  ·  ${S.pl.length} player(s)`,cv.width/2,32);}
+  if(S.over){x.fillStyle='#000b';x.fillRect(0,0,cv.width,cv.height);x.fillStyle='#fff';x.font='32px system-ui';x.fillText('Everyone fell. Restarting…',cv.width/2,cv.height/2);}
+}
+draw();
+</script></body></html>
